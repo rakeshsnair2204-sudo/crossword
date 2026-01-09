@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>AI Crossword Puzzle - Bulk Clues</title>
+<style>
+body { font-family: Arial; background:#f4f6f8; padding:20px;}
+.controls button { margin:4px; padding:6px 12px;}
+.container { display:flex; gap:30px; margin-top:20px;}
+.grid { display:grid; background:black;}
+.cell { width:36px; height:36px; background:white; border:1px solid black; position:relative;}
+.black { background:#333;}
+.cell input { width:100%; height:100%; border:none; text-align:center; font-size:18px; text-transform:uppercase;}
+.number { position:absolute; top:2px; left:2px; font-size:10px; font-weight:bold;}
+.correct { background:#c8f7c5;}
+.incorrect { background:#f7c5c5;}
+.clues { width:420px;}
+</style>
+</head>
+<body>
+
+<h2>🧩 AI Team Crossword Puzzle</h2>
+<input type="file" id="fileInput" accept=".txt,.json">
+<span id="status"></span>
+
+<div class="controls">
+  <button onclick="generateGrid()">Generate Grid</button>
+  <button onclick="generateClues()">Generate Clues</button>
+  <button onclick="checkAnswers()">Check Answers</button>
+  <button onclick="revealLetter()">Reveal Letter</button>
+  <button onclick="revealWord()">Reveal Word</button>
+  <button onclick="showAnswers()">Show Answers</button>
+</div>
+
+<div class="container">
+  <div id="grid" class="grid"></div>
+  <div class="clues">
+    <h3>Across</h3><ol id="across"></ol>
+    <h3>Down</h3><ol id="down"></ol>
+  </div>
+</div>
+
+<script>
+/* ================= CONFIG ================= */
+const GRID_SIZE = 15;
+const OPENAI_API_KEY = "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";
+
+/* ================= STATE ================= */
+let people=[], solution=[], placements=[], activeCell=null;
+
+/* ================= FILE LOAD ================= */
+document.getElementById("fileInput").addEventListener("change", e=>{
+  const reader=new FileReader();
+  reader.onload=()=>{
+    try{
+      people=JSON.parse(reader.result);
+      document.getElementById("status").textContent=`✅ Loaded ${people.length} records`;
+    }catch{
+      alert("Invalid JSON file");
+    }
+  };
+  reader.readAsText(e.target.files[0]);
+});
+
+/* ================= GRID GENERATION ================= */
+function generateGrid(){
+  solution=Array.from({length:GRID_SIZE},()=>Array(GRID_SIZE).fill(""));
+  placements=[]; document.getElementById("across").innerHTML="";
+  document.getElementById("down").innerHTML="";
+
+  const sorted=[...people].sort((a,b)=>b.name.length-a.name.length);
+  const mid=Math.floor(GRID_SIZE/2);
+  placeWord(sorted[0], mid, mid-Math.floor(sorted[0].name.length/2), "A");
+  sorted.slice(1).forEach(tryPlace);
+  renderGrid();
+}
+
+/* ================= PLACE WORDS ================= */
+function placeWord(person,row,col,dir){
+  const word=person.name.toUpperCase();
+  word.split("").forEach((ch,i)=>{
+    solution[row+(dir==="D"?i:0)][col+(dir==="A"?i:0)]=ch;
+  });
+  placements.push({person,word,row,col,dir,number:null});
+}
+
+function tryPlace(person){
+  const word=person.name.toUpperCase();
+  for(const p of placements){
+    for(let i=0;i<p.word.length;i++){
+      for(let j=0;j<word.length;j++){
+        if(p.word[i]===word[j]){
+          const r=p.row+(p.dir==="D"?i:0);
+          const c=p.col+(p.dir==="A"?i:0);
+          const nr=r-(p.dir==="A"?j:0);
+          const nc=c-(p.dir==="D"?j:0);
+          const nd=p.dir==="A"?"D":"A";
+          if(canPlace(word,nr,nc,nd)){ placeWord(person,nr,nc,nd); return;}
+        }
+      }
+    }
+  }
+}
+
+function canPlace(word,r,c,d){
+  for(let i=0;i<word.length;i++){
+    const rr=r+(d==="D"?i:0), cc=c+(d==="A"?i:0);
+    if(rr<0||cc<0||rr>=GRID_SIZE||cc>=GRID_SIZE) return false;
+    if(solution[rr][cc] && solution[rr][cc]!==word[i]) return false;
+  }
+  return true;
+}
+
+/* ================= RENDER GRID ================= */
+function renderGrid(){
+  const grid=document.getElementById("grid");
+  grid.innerHTML=""; grid.style.gridTemplateColumns=`repeat(${GRID_SIZE},36px)`;
+  let num=1;
+  for(let r=0;r<GRID_SIZE;r++){
+    for(let c=0;c<GRID_SIZE;c++){
+      const cell=document.createElement("div"); cell.className="cell";
+      if(!solution[r][c]){ cell.classList.add("black"); grid.appendChild(cell); continue;}
+      const startA=(c===0||!solution[r][c-1])&&solution[r][c+1];
+      const startD=(r===0||!solution[r-1][c])&&solution[r+1]?.[c];
+      if(startA||startD){
+        const n=document.createElement("div"); n.className="number"; n.textContent=num;
+        cell.appendChild(n);
+        placements.forEach(p=>{ if(p.row===r&&p.col===c) p.number=num; });
+        num++;
+      }
+      const input=document.createElement("input");
+      input.maxLength=1; input.onfocus=()=>activeCell={r,c,input};
+      cell.appendChild(input); grid.appendChild(cell);
+    }
+  }
+}
+
+/* ================= FALLBACK CLUES ================= */
+function generateFallbackClue(person){
+  const patterns=[
+    `Expert ${person.title.toLowerCase()} hiding ${person.skills.split(",")[0]} talent`,
+    `${person.skills.split(",")[0]} wizard at work, role gives it away`,
+    `Senior mind shaping systems with ${person.skills.split(",")[0]}`,
+    `Role suggests mastery when ${person.skills.split(",")[0]} is involved`,
+    `Professional known for ${person.skills.split(",")[0]} brilliance`,
+    `Architect by title, solver by ${person.skills.split(",")[0]}`,
+    `Leader whose craft revolves around ${person.skills.split(",")[0]}`,
+    `Cryptic ace — title fits the ${person.skills.split(",")[0]} brain`
+  ];
+  return patterns[Math.floor(Math.random()*patterns.length)];
+}
+
+/* ================= BULK GPT CLUES ================= */
+async function generateClues(){
+  document.getElementById("across").innerHTML="";
+  document.getElementById("down").innerHTML="";
+  let clueTextList=[];
+
+  try{
+    if(!OPENAI_API_KEY||OPENAI_API_KEY==="YOUR_OPENAI_API_KEY") throw new Error("No API key");
+
+    // Prepare bulk prompt
+    let prompt="Generate a cryptic crossword clue for each answer. Format: NUMBER|WORD|CLUE\n";
+    placements.forEach((p,i)=>{
+      prompt+=`${i+1}|${p.word}|Role: ${p.person.title}, Skills: ${p.person.skills}\n`;
+    });
+
+    const res=await fetch("https://api.openai.com/v1/chat/completions",{
+      method:"POST",
+      headers:{
+        "Authorization":"Bearer "+OPENAI_API_KEY,
+        "Content-Type":"application/json"
+      },
+      body:JSON.stringify({
+        model:"gpt-4o-mini",
+        messages:[{role:"user",content:prompt}],
+        temperature:0.9
+      })
+    });
+
+    if(!res.ok) throw new Error("GPT API failed");
+    const data=await res.json();
+    const text=data.choices[0].message.content;
+
+    // Parse bulk response: each line -> NUMBER|WORD|CLUE
+    text.split("\n").forEach(line=>{
+      const parts=line.split("|");
+      if(parts.length>=3) clueTextList.push({number:parseInt(parts[0]),word:parts[1],clue:parts.slice(2).join("|")});
+    });
+
+  } catch(err){
+    // Fallback: generate random clues for all
+    clueTextList=placements.map(p=>({number:p.number,word:p.word,clue:generateFallbackClue(p.person)}));
+  }
+
+  // Render clues
+  clueTextList.forEach(item=>{
+    const p=placements.find(pl=>pl.number===item.number);
+    if(!p) return;
+    const li=document.createElement("li");
+    li.textContent=`${p.number}. (${p.word.length}) ${item.clue}`;
+    document.getElementById(p.dir==="A"?"across":"down").appendChild(li);
+  });
+}
+
+/* ================= ANSWER / REVEAL / CHECK ================= */
+function showAnswers(){
+  for(let r=0;r<GRID_SIZE;r++)
+    for(let c=0;c<GRID_SIZE;c++)
+      if(solution[r][c]){
+        const cell=document.getElementById("grid").children[r*GRID_SIZE+c];
+        const input=cell.querySelector("input"); input.value=solution[r][c]; input.readOnly=true;
+      }
+}
+
+function revealLetter(){ if(!activeCell) return;
+  activeCell.input.value=solution[activeCell.r][activeCell.c]; activeCell.input.readOnly=true;
+}
+
+function revealWord(){ if(!activeCell) return;
+  const p=placements.find(w=>
+    w.row===activeCell.r&&w.col<=activeCell.c&&
+    (w.dir==="A"?activeCell.c<w.col+w.word.length:
+     activeCell.r<w.row+w.word.length));
+  if(!p) return;
+  p.word.split("").forEach((ch,i)=>{
+    const r=p.row+(p.dir==="D"?i:0);
+    const c=p.col+(p.dir==="A"?i:0);
+    const cell=document.getElementById("grid").children[r*GRID_SIZE+c];
+    const input=cell.querySelector("input");
+    input.value=ch; input.readOnly=true;
+  });
+}
+
+function checkAnswers(){
+  for(let r=0;r<GRID_SIZE;r++)
+    for(let c=0;c<GRID_SIZE;c++){
+      const idx=r*GRID_SIZE+c; const cell=document.getElementById("grid").children[idx];
+      const input=cell.querySelector("input"); if(!input||!input.value) continue;
+      input.classList.remove("correct","incorrect");
+      if(input.value===solution[r][c]) { input.classList.add("correct"); input.readOnly=true; }
+      else input.classList.add("incorrect");
+    }
+}
+</script>
+</body>
+</html>
